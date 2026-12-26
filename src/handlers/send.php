@@ -2,7 +2,7 @@
 
 require_once __DIR__ . '/../auth.php';
 
-@ini_set('memory_limit', '512M');
+
 
 // Size and shape check without base64_decode, which would hold a third full copy
 // of a large attachment in memory just to measure it.
@@ -27,7 +27,7 @@ function cp_envelope_size(string $b64): ?int
 function cp_store_failed(\Throwable $e): void
 {
     $msg = $e->getMessage();
-    error_log('carrierpony store failed: ' . $msg);
+    error_log('Message storage failed');
     if (stripos($msg, 'max_allowed_packet') !== false || stripos($msg, 'gone away') !== false
         || stripos($msg, 'packet') !== false) {
         cp_json(413, ['error' => 'too_large']);
@@ -62,11 +62,8 @@ if ($size > $cfg['max_envelope_bytes']) {
 }
 
 $now = time();
-$maxSec = $cfg['message_ttl_max_days'] * 86400;
-$expires = isset($in['expires_at']) ? (int) $in['expires_at'] : 0;
-if ($expires <= $now || $expires > $now + $maxSec) {
-    $expires = $now + $maxSec;
-}
+require_once __DIR__.'/../policy.php';
+$expires = cs_expiry($now, (int)($in['expires_at'] ?? 0));
 $expiresSql = gmdate('Y-m-d H:i:s', $expires);
 
 $db = cp_db();
@@ -77,6 +74,7 @@ if (!$deviceIds) {
     cp_json(404, ['error' => 'unknown_recipient']);
 }
 
+cs_queue($size);
 $messageId = bin2hex(random_bytes(16));
 // A silent send (control op, self-copy, profile sync) is stored with alert = 0
 // so a background check can tell it from a real message without opening it.
@@ -98,13 +96,5 @@ try {
     }
     cp_store_failed($e);
 }
-
-require_once __DIR__ . '/../push.php';
-$silent = !empty($in['silent']);
-// The sender may say a deposit is a contact request, so the push can say so
-// too. It is the only kind there is besides an ordinary message; anything else
-// in the field, or a request marked silent, is an ordinary message.
-$kind = (!$silent && ($in['kind'] ?? '') === 'request') ? 'request' : 'message';
-cp_push_notify($deviceIds, $silent, $kind);
 
 cp_json(200, ['message_id' => $messageId, 'expires_at' => $expires]);

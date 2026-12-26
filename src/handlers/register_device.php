@@ -15,6 +15,10 @@ if (strlen((string) $a['pubkey']) > 100000) {
     cp_json(400, ['error' => 'bad_pubkey']);
 }
 
+require_once __DIR__.'/../policy.php';
+$known = cp_db()->prepare('SELECT 1 FROM identities WHERE fpr=?');
+$known->execute([$fpr]);
+if (!$known->fetchColumn()) cs_registration($in);
 cp_import_pubkey($a['pubkey']);
 if (!cp_consume_challenge($fpr, $a['nonce'])) {
     cp_json(401, ['error' => 'bad_challenge']);

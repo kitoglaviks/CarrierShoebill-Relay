@@ -16,3 +16,6 @@ verifier/dist/
 verifier/cp-verify
 verifier/cp-testkey
 PLANNING_*.md
+jvm-verifier/build/
+jvm-verifier/.gradle/
+jvm-verifier/.kotlin/

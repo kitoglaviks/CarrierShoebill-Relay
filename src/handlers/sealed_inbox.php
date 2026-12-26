@@ -3,7 +3,6 @@
 require_once __DIR__ . '/../respond.php';
 require_once __DIR__ . '/../sealed.php';
 
-@ini_set('memory_limit', '512M');
 
 $in = cp_input();
 $a = cp_require($in, ['device_id', 'ts', 'auth']);

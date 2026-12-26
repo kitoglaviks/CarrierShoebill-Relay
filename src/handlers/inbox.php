@@ -2,7 +2,6 @@
 
 require_once __DIR__ . '/../auth.php';
 
-@ini_set('memory_limit', '512M');
 
 $in = cp_input();
 $fpr = cp_authenticate($in);

@@ -1,0 +1,23 @@
+<?php
+$secret = static function(string $name): string {
+    $file = getenv($name . '_FILE');
+    if (!$file) return (string) getenv($name);
+    $value = file_get_contents($file);
+    if ($value === false) throw new RuntimeException("Cannot read secret file");
+    return rtrim($value, "\r\n");
+};
+return [
+    'db' => [
+        'host' => getenv('DB_HOST') ?: 'db', 'name' => getenv('DB_NAME') ?: 'shoebill',
+        'user' => getenv('DB_USER') ?: 'shoebill', 'pass' => $secret('DB_PASSWORD'), 'charset' => 'utf8mb4',
+    ],
+    'verifier_bin' => 'local-jvm',
+    'challenge_ttl' => 300, 'message_ttl_max_days' => 30, // mailbox address leases only
+    'max_envelope_bytes' => 8 * 1024 * 1024,
+    'registration' => getenv('REGISTRATION') ?: 'open',
+    'invite_hash' => $secret('INVITE_SHA256'), 'metrics_token' => $secret('METRICS_TOKEN'),
+    'blob_dir' => '/data', 'blob_quota' => (int)(getenv('BLOB_QUOTA_BYTES') ?: 60 * 1024**3),
+    'owner_quota' => (int)(getenv('OWNER_QUOTA_BYTES') ?: 3 * 1024**3),
+    'queue_quota' => (int)(getenv('QUEUE_QUOTA_BYTES') ?: 4 * 1024**3),
+    'requests_minute' => (int)(getenv('REQUESTS_PER_MINUTE') ?: 900),
+];

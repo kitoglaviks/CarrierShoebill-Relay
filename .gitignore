@@ -15,3 +15,7 @@ verifier/dist/
 *.db
 *.db-wal
 *.db-shm
+
+/jvm-verifier/build/
+/jvm-verifier/.gradle/
+/jvm-verifier/.kotlin/

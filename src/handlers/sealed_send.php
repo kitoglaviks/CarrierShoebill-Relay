@@ -3,7 +3,7 @@
 require_once __DIR__ . '/../respond.php';
 require_once __DIR__ . '/../sealed.php';
 
-@ini_set('memory_limit', '512M');
+
 
 // Size and shape check without base64_decode, which would hold a third full copy
 // of a large attachment in memory just to measure it.
@@ -28,7 +28,7 @@ function cp_envelope_size(string $b64): ?int
 function cp_store_failed(\Throwable $e): void
 {
     $msg = $e->getMessage();
-    error_log('carrierpony store failed: ' . $msg);
+    error_log('Message storage failed');
     if (stripos($msg, 'max_allowed_packet') !== false || stripos($msg, 'gone away') !== false
         || stripos($msg, 'packet') !== false) {
         cp_json(413, ['error' => 'too_large']);
@@ -61,18 +61,15 @@ if ($size > (int) $cfg['max_envelope_bytes']) {
 }
 
 $now = time();
-$maxSec = ((int) ($cfg['message_ttl_max_days'] ?? 30)) * 86400;
-$expires = isset($in['expires_at']) ? (int) $in['expires_at'] : 0;
-if ($expires <= $now || $expires > $now + $maxSec) {
-    $expires = $now + $maxSec;
-}
+require_once __DIR__.'/../policy.php';
+$expires = cs_expiry($now, (int)($in['expires_at'] ?? 0));
 
 $db = cp_db();
 // Capability check. A deposit is stored only for a registered, unexpired
 // mailbox. An unregistered or guessed address returns a plain ok so the
 // endpoint is not an oracle for whether an address exists.
 $sel = $db->prepare(
-    'SELECT d.wake_token
+    'SELECT d.id
      FROM mailboxes m JOIN sealed_devices d ON d.id = m.sealed_device_pk
      WHERE m.mailbox = ? AND m.expires_at > UTC_TIMESTAMP()'
 );
@@ -89,6 +86,7 @@ if ((int) $cnt->fetchColumn() >= $cap) {
     cp_json(200, ['ok' => true, 'throttled' => true]);
 }
 
+cs_queue($size);
 $messageId = bin2hex(random_bytes(16));
 $alert = empty($in['silent']) ? 1 : 0;
 try {
@@ -99,8 +97,4 @@ try {
     cp_store_failed($e);
 }
 
-$wake = $box['wake_token'] ?? null;
-if ($wake) {
-    cp_sealed_wake((string) $wake, !empty($in['silent']));
-}
 cp_json(200, ['ok' => true]);

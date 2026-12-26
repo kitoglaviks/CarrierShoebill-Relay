@@ -17,13 +17,9 @@ function cp_new_challenge(string $fpr): string
 function cp_consume_challenge(string $fpr, string $nonce): bool
 {
     $db = cp_db();
-    $stmt = $db->prepare('SELECT nonce FROM challenges WHERE nonce = ? AND fpr = ? AND expires_at > UTC_TIMESTAMP()');
+    $stmt = $db->prepare('DELETE FROM challenges WHERE nonce = ? AND fpr = ? AND expires_at > UTC_TIMESTAMP()');
     $stmt->execute([$nonce, $fpr]);
-    if (!$stmt->fetch()) {
-        return false;
-    }
-    $db->prepare('DELETE FROM challenges WHERE nonce = ?')->execute([$nonce]);
-    return true;
+    return $stmt->rowCount() === 1;
 }
 
 // A fingerprint is the identity. v4 keys have a 40-character (SHA-1) fingerprint,
@@ -89,6 +85,21 @@ function cp_verify_sig_bin(string $bin, string $fpr, string $nonce, string $sigA
             return false;
         }
         $pubkey = (string) $row['pubkey'];
+    }
+    if ($bin === 'local-jvm') {
+        $json = json_encode(['pubkey'=>$pubkey, 'fpr'=>$fpr, 'data'=>$nonce, 'sig'=>$sigArmored]);
+        if ($json === false || strlen($json) > 160000) return false;
+        $socket = @stream_socket_client('tcp://127.0.0.1:9173', $errno, $errstr, 1);
+        if (!$socket) return false;
+        try {
+            stream_set_timeout($socket, 8);
+            $buf = pack('N', strlen($json)) . $json;
+            for ($offset=0; $offset<strlen($buf); $offset+=$n) {
+                $n = fwrite($socket, substr($buf, $offset));
+                if (!$n) return false;
+            }
+            return fread($socket, 1) === '1';
+        } finally { fclose($socket); }
     }
     $proc = proc_open(
         [$bin],

@@ -1,107 +1,33 @@
-# CarrierPony Relay
+# CarrierShoebill Relay
 
-Store-and-forward relay for CarrierPony. It carries end-to-end encrypted PGP envelopes between devices and never sees plaintext. Identity is a PGP key fingerprint; authentication is a challenge-response signature with that key. The relay holds only ciphertext plus the minimum routing metadata needed to deliver: recipient fingerprint, an opaque message id, size, and timestamps.
+Форк основной реализации CarrierPony-Relay на PHP и MySQL. Dockerfile собирает сервер для одной реплики k3s. Файлы исходного альтернативного Go-сервера сохранены для истории. Новые функции реализованы в PHP-версии. Старые Compose-файлы, INSTALL.md и [README.upstream.md](README.upstream.md) относятся к исходному проекту.
 
-Self-hostable. Apache-2.0.
+## Сборка
 
-The relay is being rewritten in Go: one static binary, the same endpoints, and
-SQLite as an option in place of a database server. It is a preview until the
-2.0.0 release. [GO-RELAY.md](GO-RELAY.md) covers building it, starting a new
-relay with it, and moving an existing PHP relay over.
-
-## Self-hosting
-
-Three ways to stand up your own relay.
-
-**Docker (recommended).** The most portable option: it runs the same on any
-Linux with Docker (Debian, Ubuntu, Fedora, RHEL, Arch, ...) and never touches
-the host's packages. With Docker installed and a domain pointed at your server:
-
-```
-cp .env.example .env
+```sh
+docker build --platform linux/amd64 -t registry.envelope-project.xyz/carriershoebill/relay:dev .
+php tests/shoebill.php
 ```
 
-Edit `.env` to set `DOMAIN` and the database passwords, then:
+Сборка образа запускает тест входа с ключами v4, v6 и двумя профилями ML-DSA. В GitHub Actions образ проверяется с MySQL 8.4. Тест регистрирует временную identity по приглашению, проверяет доставку и подтверждение, ограничение времени хранения и доступ к блокам файла. Публикация настроена только для отправленных тегов вида `v1.0.0`, с секретами `REGISTRY_USERNAME` и `REGISTRY_PASSWORD`. Автоматического развёртывания нет.
 
-```
-docker compose up -d
-```
+## Что настроить в k3s
 
-Caddy fetches a Let's Encrypt certificate for your domain automatically, the
-schema and migrations load on first boot, and the relay comes up at
-`https://your-domain`. The image builds the login verifier from source, and the
-container applies any newer migrations each time it starts.
+- Подготовьте отдельную базу MySQL 8.4 и пользователя с правами на эту базу. Передайте `DB_HOST`, `DB_NAME`, `DB_USER` и `DB_PASSWORD_FILE` с путём до файла из Secret. Можно передать `DB_PASSWORD`. База k3s для этого не используется. При старте применяются схема и миграции. Для раздельных прав запустите образ с аргументом `migrate` как Job, затем основной контейнер с `AUTO_MIGRATE=0`.
+- Процесс работает от UID/GID 33. Смонтируйте доступный ему PVC в `/data` и доступный на запись `emptyDir` в `/tmp`. Оставьте одну реплику и стратегию Recreate. Для VPS с 4 vCPU, 8 ГиБ памяти и диском около 100 ГБ начните с 2 vCPU и 3 ГиБ памяти на контейнер. Учитывайте отдельные расходы базы, журналов и k3s.
+- У Traefik завершайте TLS на HTTPS-listener с сертификатом cert-manager. Направьте только путь `/v1/` через HTTPRoute на Service порта 8080 без изменения пути. Внутренние проверки используют GET `/healthz` и `/readyz`. Разрешите тело до 12 МиБ, один запрос не содержит файл целиком. Оставьте только Traefik доступ к API и ограничьте частоту запросов на границе. Приложение считает запросы по адресу TCP-клиента, за прокси это может быть общий IP Traefik. Заголовку X-Forwarded-For оно не доверяет.
+- По умолчанию регистрация открыта. Для небольшой компании на публичном адресе удобен `REGISTRATION=invite`. Сгенерируйте случайный код, например `openssl rand -hex 32`, и положите в `INVITE_SHA256_FILE` его SHA-256 в нижнем hex-регистре без перевода строки в исходном коде. Клиенту нужен сам код. `REGISTRATION=closed` запрещает новые identity и новые анонимные устройства. Уже известные identity продолжают входить по подписи.
+- Для Prometheus задайте `METRICS_TOKEN_FILE` со случайным токеном от 24 символов. Сборщик обращается к внутреннему `/metrics` с Bearer-токеном. Для Grafana полезны `carriershoebill_queue_bytes`, `carriershoebill_reserved_bytes`, `carriershoebill_overdue_blobs`. Метрики не включают имён и отпечатков.
 
-**Installer.** A bare-metal install for the Debian/Ubuntu family (Apache +
-MySQL or MariaDB) or the Fedora/RHEL family (httpd + MariaDB + SELinux). Run
-from the repository directory:
+## Хранение и ограничения
 
-```
-sudo ./install.sh
-```
+Обычные и sealed-сообщения ограничены одним часом с момента приёма сервером. Вложения до 1 ГиБ передаются зашифрованными блоками по 2 МиБ, срок отсчитывается от резервирования места для файла. При медленной отправке на скачивание остаётся меньше часа. После истечения срока чтение прекращается, очистка идёт с интервалом 30 секунд. Адреса доставки, записи регистрации, заявки на сопряжение и жалобы имеют собственный жизненный цикл. Срок очереди не гарантирует удаление копий у участников или в резервных копиях базы.
 
-It installs Apache, MySQL, PHP and gnupg, creates the database, loads the
-schema, writes `config.php`, sets up the virtual host, and requests a
-certificate. It also installs the login verifier: built from source when Go is
-installed, otherwise the binary published with the release, checked against the
-SHA-256 in `verifier/RELEASE`. Run on a server that already has a relay, it keeps
-`config.php` and applies the newer migrations.
+| Переменная | Значение по умолчанию | Назначение |
+|---|---:|---|
+| BLOB_QUOTA_BYTES | 64424509440 | 60 ГиБ резервов под файлы |
+| OWNER_QUOTA_BYTES | 3221225472 | 3 ГиБ на отправителя |
+| QUEUE_QUOTA_BYTES | 4294967296 | 4 ГиБ двоичных конвертов без накладных расходов БД |
+| REQUESTS_PER_MINUTE | 900 | Запросы с одного адреса за минуту |
 
-**By hand.** [INSTALL.md](INSTALL.md) walks through every step manually, and
-covers upgrading a relay that is already running.
-
-**OpenPGP v6 accounts.** CarrierPony 4.0 and later create v6 identities, which
-`gpg` cannot verify. The relay checks those logins with `cp-verify`, a small Go
-program in `verifier/`. A relay without it still serves v4 accounts, but new 4.0
-accounts cannot register on it.
-
-A self-hosted relay runs without push notifications, and that is expected:
-waking the app in the background needs the app publisher's APNs and Firebase
-credentials, which a third party does not have. Clients still receive messages
-by polling while the app is open. Point the app at your relay in Settings >
-Relay.
-
-## Requirements
-
-- Ubuntu 24.04 or similar
-- Apache 2.4 with mod_rewrite
-- PHP 8.1+ with pdo_mysql
-- MySQL 8
-- gnupg (the `gpg` binary)
-- Go 1.23+ to build the login verifier, unless you use the published binary
-
-## Layout
-
-```
-config.sample.php   copy to config.php and fill in
-schema.sql          database tables
-migrations/         changes since the first schema, safe to re-apply
-verifier/           cp-verify, the login signature verifier (Go)
-tests/              contract tests run against a local relay
-src/                db, auth, response helpers, request handlers
-public/             web root (DocumentRoot points here)
-```
-
-The web server document root must be `public/`. Everything in `src/` and `config.php` sits above the web root and is not served.
-
-## Endpoints
-
-All POST, JSON in and out, paths tolerate an optional trailing slash.
-
-- `POST /v1/challenge` — `{ fpr }` returns a one-time `nonce`. `fpr` is 40 hex characters for a v4 key, 64 for v6.
-- `POST /v1/register-device` — `{ fpr, pubkey, device_id, nonce, sig, label? }`. Imports the public key, verifies the self-signature over the nonce, registers the identity and device.
-- `POST /v1/send` — auth `{ fpr, nonce, sig }` plus `{ to_fpr, envelope, expires_at? }`. `envelope` is base64. Fans out a delivery row per registered recipient device.
-- `POST /v1/inbox` — auth plus `{ device_id }`. Returns unacked, unexpired envelopes for that device.
-- `POST /v1/ack` — auth plus `{ device_id, message_ids[] }`. Marks per-device delivery. A message is deleted once every registered device has acked it, or when its TTL passes.
-- `POST /v1/register-push` — auth plus `{ device_id, push_token }`.
-
-## Self-sync
-
-Read state, deletions, and disappearing-message expiry are coordinated across a user's own devices by ordinary envelopes addressed to the sender's own fingerprint. No separate endpoint: the relay cannot tell them from normal traffic beyond the recipient being self.
-
-## Notes and hardening (not yet done)
-
-- Serve over HTTPS only in production. Auth nonces and signatures must not travel in clear.
-- The auth signature currently covers only the nonce. Binding it to the request body would prevent replay with a different body.
-- A device staleness or deregistration policy should reap devices that never return, so they do not pin envelopes until TTL.
-- A scheduled job should expire old challenges and TTL-elapsed messages independently of ack traffic.
+PHP использует локальный процесс проверки OpenPGP на 127.0.0.1:9173. Не открывайте этот порт и не размещайте в том же Pod недоверенные контейнеры. Код проверки в `jvm-verifier` синхронизирован с клиентами. Сервер проверяет подпись одноразового запроса и отпечаток ключа. Для доставки он получает зашифрованное содержимое и служебные данные. Защита от перегрузки, аудит и мониторинг свободного места остаются необходимыми для публичной эксплуатации.

@@ -13,11 +13,13 @@ if (!preg_match('/^[0-9a-f]{32}$/', $deviceId)) {
 if (!preg_match('/^[0-9a-f]{64}$/', $deviceKey)) {
     cp_json(400, ['error' => 'bad_device_key']);
 }
-$wake = isset($in['wake_token']) && $in['wake_token'] !== '' ? substr((string) $in['wake_token'], 0, 64) : null;
+$wake = null;
 
 $db = cp_db();
 $existing = cp_sealed_device($deviceId);
 if ($existing === null) {
+    require_once __DIR__.'/../policy.php';
+    cs_registration($in);
     // INSERT IGNORE: two first-launch registrations racing each other used to
     // throw a duplicate-key fatal (a 500) on the loser. Now the loser falls
     // through to the owner check below like any later registration.

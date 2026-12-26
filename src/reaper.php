@@ -63,3 +63,14 @@ printf(
     $staleMailboxes,
     $staleSealedDevices
 );
+
+$db->exec('DELETE FROM cs_buckets WHERE window_id < FLOOR(UNIX_TIMESTAMP()/60) - 2');
+$dir = cp_config()['blob_dir'] ?? '/data';
+foreach ($db->query('SELECT id FROM cs_blobs WHERE expires_at <= UTC_TIMESTAMP()') as $row) {
+    $id = $row['id'];
+    if (!preg_match('/^[0-9a-f]{64}$/D', $id)) continue;
+    foreach (glob("$dir/$id/*") ?: [] as $part) @unlink($part);
+    if (!is_dir("$dir/$id") || @rmdir("$dir/$id")) {
+        $db->prepare('DELETE FROM cs_blobs WHERE id=?')->execute([$id]);
+    }
+}
